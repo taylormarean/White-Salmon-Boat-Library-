@@ -125,6 +125,7 @@ describe('company career pages', () => {
     expect(first.jobs.map((j) => j.title)).toEqual(['Account Executive']);
     expect(first.jobs[0].company).toBe('Acme');
     expect(rows.size).toBe(1);
+    expect([...rows.keys()][0]).toBe('v2:greenhouse:acme');
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     await companyBoardJobs({ DB } as any, [board], now + 3 * 3_600_000);
@@ -176,5 +177,21 @@ describe('Claude key problems', () => {
     expect(isAiServiceDown(new Error('400 Your credit balance is too low to access the Anthropic API.'))).toBe(true);
     expect(isAiServiceDown(new Error('Claude ran out of room writing this — try again.'))).toBe(false);
     expect(isAiServiceDown(Object.assign(new Error('overloaded'), { status: 529 }))).toBe(false);
+  });
+});
+
+describe('executive-assistant searches', () => {
+  it('use the right board categories and keep assistant titles from company pages', async () => {
+    const { jobicyIndustries, wwrCategories, wantsCompanyBoards, searchFamilies } = await import('../src/sources');
+    const { ADMIN_TITLE } = await import('../src/sources/companies');
+    const ea = mergePrefs({ target_roles: ['Executive Assistant', 'Office Manager'], industry_focus: 'Executive and administrative support' });
+    expect(searchFamilies(ea)).toEqual({ sales: false, admin: true });
+    expect(wantsCompanyBoards(ea)).toBe(true);
+    expect(jobicyIndustries(ea)).toEqual(['admin-support', 'management']);
+    expect(wwrCategories(ea)).toEqual(['remote-management-and-finance-jobs', 'all-other-remote-jobs']);
+    expect(jobicyIndustries(DEFAULT_PREFS)).toEqual(['business', 'marketing', 'supporting']);
+    expect(jobicyIndustries(mergePrefs({ target_roles: ['Bookkeeper'], industry_focus: 'Accounting' }))).toEqual(['business', 'marketing', 'supporting']);
+    for (const t of ['Senior Executive Assistant', 'Executive Business Partner, Strategy', 'Office Manager', 'Chief of Staff to the CEO', 'Administrative Coordinator']) expect(ADMIN_TITLE.test(t)).toBe(true);
+    expect(ADMIN_TITLE.test('Software Engineer')).toBe(false);
   });
 });

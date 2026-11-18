@@ -6,7 +6,7 @@ import { aiWebScout } from '../lib/ai';
 import { careerContext, scoutInstructions, scoutMock, SCOUT_SCHEMA, type ScoutResult, type Taste } from '../lib/prompts';
 import { parseAdzuna, parseAshby, parseGoogleJobs, parseGreenhouse, parseHimalayas, parseJobicy, parseJooble, parseLever, parseRemoteOK, parseRemotive, parseRss, parseUsaJobs, parseWeWorkRemotely, parseWorkingNomads } from './parsers';
 import type { RawJob } from './types';
-import { GTM_TITLE, TECH_SALES_COMPANIES, type CompanyBoard } from './companies';
+import { ADMIN_TITLE, GTM_TITLE, TECH_SALES_COMPANIES, type CompanyBoard } from './companies';
 import { abroadOnly, nearHome, remoteLocationOk } from '../lib/text';
 import { guardSpend, recordCost } from '../billing';
 
@@ -27,9 +27,38 @@ async function getText(url: string): Promise<string> {
   return res.text();
 }
 
-/** Is this a sales-type search? Then the built-in list of software companies hiring sales is worth searching. */
-export function wantsSalesBoards(prefs: Prefs): boolean {
-  return /(sales|account (executive|manager)|business development|customer success|\bsdr\b|\bbdr\b)/i.test(`${prefs.target_roles.join(' ')} ${prefs.industry_focus}`);
+const SALES_SEARCH = /(sales|account (executive|manager)|business development|customer success|\bsdr\b|\bbdr\b)/i;
+const ADMIN_SEARCH = /(assistant|administrat|office (manager|coordinator)|chief of staff|executive (support|coordinator|business partner)|receptionist)/i;
+
+/** What kinds of work she's after, for sources organised by category. */
+export function searchFamilies(prefs: Prefs): { sales: boolean; admin: boolean } {
+  const text = `${prefs.target_roles.join(' ')} ${prefs.industry_focus}`;
+  return { sales: SALES_SEARCH.test(text), admin: ADMIN_SEARCH.test(text) };
+}
+
+/** The built-in software-company career pages are worth searching for sales or executive-assistant work. */
+export function wantsCompanyBoards(prefs: Prefs): boolean {
+  const f = searchFamilies(prefs);
+  return f.sales || f.admin;
+}
+
+/** @deprecated kept for older callers; use wantsCompanyBoards. */
+export const wantsSalesBoards = wantsCompanyBoards;
+
+/** Jobicy and We Work Remotely are browsed by category: pick the ones that fit her search. */
+export function jobicyIndustries(prefs: Prefs): string[] {
+  const f = searchFamilies(prefs);
+  const out = new Set<string>();
+  if (f.sales || !f.admin) ['business', 'marketing', 'supporting'].forEach((x) => out.add(x));
+  if (f.admin) ['admin-support', 'management'].forEach((x) => out.add(x));
+  return [...out];
+}
+export function wwrCategories(prefs: Prefs): string[] {
+  const f = searchFamilies(prefs);
+  const out = new Set<string>();
+  if (f.sales || !f.admin) ['remote-sales-and-marketing-jobs', 'remote-customer-support-jobs'].forEach((x) => out.add(x));
+  if (f.admin) ['remote-management-and-finance-jobs', 'all-other-remote-jobs'].forEach((x) => out.add(x));
+  return [...out];
 }
 
 function queries(prefs: Prefs): string[] {
@@ -65,7 +94,7 @@ export async function fetchAllSources(env: Env, prefs: Prefs, voice: Voice, tast
     },
     {
       name: 'Jobicy', enabled: s.jobicy !== false && prefs.want_remote,
-      run: async () => (await Promise.all(['business', 'marketing', 'supporting'].map(async (industry) =>
+      run: async () => (await Promise.all(jobicyIndustries(prefs).map(async (industry) =>
         parseJobicy(await getJson(`https://jobicy.com/api/v2/remote-jobs?count=50&geo=usa&industry=${industry}`))))).flat(),
     },
     {
@@ -74,11 +103,11 @@ export async function fetchAllSources(env: Env, prefs: Prefs, voice: Voice, tast
     },
     {
       name: 'We Work Remotely', enabled: s.weworkremotely !== false && prefs.want_remote,
-      run: async () => (await Promise.all(['remote-sales-and-marketing-jobs', 'remote-customer-support-jobs'].map(async (c) =>
+      run: async () => (await Promise.all(wwrCategories(prefs).map(async (c) =>
         parseWeWorkRemotely(await getText(`https://weworkremotely.com/categories/${c}.rss`))))).flat(),
     },
     {
-      name: 'Software companies hiring sales', enabled: s.company_boards !== false && wantsSalesBoards(prefs) && (prefs.want_remote || local),
+      name: 'Software companies’ career pages', enabled: s.company_boards !== false && wantsCompanyBoards(prefs) && (prefs.want_remote || local),
       run: async () => {
         const { jobs, failed } = await companyBoardJobs(env, TECH_SALES_COMPANIES);
         const near = (j: RawJob) => local && j.work_mode !== 'remote' && nearHome(j.location, prefs.home_location);
@@ -246,7 +275,8 @@ async function fetchBoard(b: CompanyBoard): Promise<RawJob[]> {
  * about once a day and shared by every account, so a hundred customers cost the same as one.
  */
 export async function companyBoardJobs(env: Env, boards: CompanyBoard[], now = Date.now()): Promise<{ jobs: RawJob[]; failed: string[] }> {
-  const key = (b: CompanyBoard) => `${b.ats}:${b.slug}`;
+  // v2: entries also keep executive-assistant titles (v1 kept sales titles only).
+  const key = (b: CompanyBoard) => `v2:${b.ats}:${b.slug}`;
   const cached = new Map<string, { at: number; jobs: RawJob[] }>();
   for (let i = 0; i < boards.length; i += 90) {
     const part = boards.slice(i, i + 90).map(key);
@@ -264,7 +294,7 @@ export async function companyBoardJobs(env: Env, boards: CompanyBoard[], now = D
     while (next < stale.length) {
       const b = stale[next++];
       try {
-        const jobs = shrinkToFit((await fetchBoard(b)).filter((j) => GTM_TITLE.test(j.title) && !abroadOnly(`${j.title} | ${j.location ?? ''}`)));
+        const jobs = shrinkToFit((await fetchBoard(b)).filter((j) => (GTM_TITLE.test(j.title) || ADMIN_TITLE.test(j.title)) && !abroadOnly(`${j.title} | ${j.location ?? ''}`)));
         cached.set(key(b), { at: now, jobs });
         writes.push(env.DB.prepare('INSERT INTO board_cache (board, fetched_at, jobs) VALUES (?, ?, ?) ON CONFLICT(board) DO UPDATE SET fetched_at = excluded.fetched_at, jobs = excluded.jobs')
           .bind(key(b), new Date(now).toISOString(), JSON.stringify(jobs)));

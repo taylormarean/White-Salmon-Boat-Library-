@@ -1,6 +1,7 @@
-// Software companies whose public career pages regularly list U.S. sales and customer-success roles.
-// Searched for anyone focused on tech sales. Each one was checked on 2026-11-12 to have a live board
-// with U.S. go-to-market openings; a board that later disappears is skipped and reported, not fatal.
+// Software companies whose public career pages regularly list U.S. sales, customer-success and
+// executive-assistant roles. Searched for anyone looking for those kinds of work. Each one was
+// checked on 2026-11-12 to have a live board with U.S. openings; a board that later disappears is
+// skipped and reported, not fatal.
 
 export interface CompanyBoard {
   ats: 'greenhouse' | 'lever' | 'ashby';
@@ -34,3 +35,6 @@ export const TECH_SALES_COMPANIES: CompanyBoard[] = [
 
 /** Go-to-market titles worth keeping from a company's whole board (the rest of the board is skipped). */
 export const GTM_TITLE = /(sales|account (executive|manager|director|development)|business development|\bsdr\b|\bbdr\b|\bae\b|customer success|client success|success manager|partner|channel|renewal|revenue|solutions? (consultant|engineer|architect)|pre-?sales|inside sales|territory|relationship manager)/i;
+
+/** Executive and administrative support titles (assistants, office managers, chiefs of staff). */
+export const ADMIN_TITLE = /(executive assistant|administrative assistant|admin(istrative)? (coordinator|specialist|associate)|office (manager|coordinator|administrator)|executive (business partner|coordinator|operations partner)|chief of staff|personal assistant|workplace (coordinator|experience)|receptionist|executive support)/i;
